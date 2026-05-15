@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BMI 雲端計算系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #fff1f2; font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif; }
+        .card { box-shadow: 0 10px 25px -5px rgba(251, 113, 133, 0.1), 0 8px 10px -6px rgba(251, 113, 133, 0.1); }
+        .bmi-indicator { transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1); }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .btn-gradient { background: linear-gradient(135deg, #fda4af 0%, #fb7185 100%); }
+        .btn-gradient:hover { background: linear-gradient(135deg, #fb7185 0%, #f43f5e 100%); }
+        canvas { max-height: 200px; }
+        .loading-overlay { background: rgba(255, 255, 255, 0.8); backdrop-filter: blur(4px); }
+    </style>
+</head>
+<body class="min-h-screen py-6 px-4">
+
+    <!-- 登入頁面 -->
+    <div id="login-screen" class="fixed inset-0 flex items-center justify-center z-[100] bg-rose-50">
+        <div class="bg-white p-10 rounded-3xl card text-center max-w-sm w-full border border-rose-100">
+            <h1 class="text-3xl font-bold text-rose-600 mb-2">BMI 雲端系統</h1>
+            <p class="text-rose-400 mb-8">請登入以同步您的健康紀錄</p>
+            <button id="google-login-btn" class="w-full flex items-center justify-center gap-3 bg-white border border-gray-300 py-3 rounded-xl hover:bg-gray-50 transition font-medium text-gray-700 shadow-sm">
+                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="20">
+                使用 Google 帳號登入
+            </button>
+            <p class="text-[10px] text-gray-400 mt-6">您的資料將安全地儲存於 Google Cloud Firestore</p>
+        </div>
+    </div>
+
+    <!-- 載入中遮罩 -->
+    <div id="loader" class="fixed inset-0 loading-overlay hidden items-center justify-center z-[90]">
+        <div class="animate-spin rounded-full h-12 w-12 border-4 border-rose-500 border-t-transparent"></div>
+    </div>
+
+    <!-- 主程式內容 -->
+    <div id="main-app" class="max-w-6xl mx-auto hidden">
+        <header class="mb-6 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <img id="user-photo" class="w-10 h-10 rounded-full border-2 border-white shadow-sm" src="" alt="">
+                <div>
+                    <div id="user-display-name" class="text-rose-800 font-bold leading-none">載入中...</div>
+                    <button onclick="handleLogout()" class="text-[10px] text-rose-400 hover:text-rose-600">登出帳號</button>
+                </div>
+            </div>
+        </header>
+
+        <!-- 使用者切換欄 -->
+        <div class="mb-6 flex flex-wrap items-center gap-4 bg-white/50 p-4 rounded-2xl border border-rose-100 card">
+            <span class="text-rose-700 font-bold text-sm">成員：</span>
+            <div id="user-tabs" class="flex gap-2 overflow-x-auto no-scrollbar"></div>
+            <button onclick="showAddUserModal()" class="px-3 py-1 bg-white border border-rose-200 text-rose-500 rounded-lg text-xs hover:bg-rose-50 transition flex items-center gap-1">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
+                新增成員
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div class="lg:col-span-5 bg-white rounded-3xl p-8 card h-fit border border-rose-50">
+                <div class="text-center mb-6">
+                    <h1 class="text-3xl font-bold text-rose-600">BMI 計算器</h1>
+                    <div id="current-profile-display" class="flex items-center justify-center gap-2 text-rose-400 text-sm mt-1 font-medium"></div>
+                </div>
+
+                <div class="space-y-6">
+                    <div>
+                        <label class="block text-sm font-medium text-rose-700 mb-2">身高 (cm)</label>
+                        <input type="number" id="height" placeholder="請輸入身高" class="w-full px-4 py-3 rounded-xl border border-rose-100 focus:ring-2 focus:ring-rose-400 outline-none transition">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-rose-700 mb-2">體重 (kg)</label>
+                        <input type="number" id="weight" placeholder="請輸入體重" class="w-full px-4 py-3 rounded-xl border border-rose-100 focus:ring-2 focus:ring-rose-400 outline-none transition">
+                    </div>
+                    <button onclick="calculateBMI()" class="w-full btn-gradient text-white font-bold py-4 rounded-xl transition transform hover:scale-[1.02] active:scale-95 shadow-lg shadow-rose-200">
+                        立即計算並存至雲端
+                    </button>
+                </div>
+
+                <div id="result-container" class="mt-8 hidden border-t border-rose-50 pt-8">
+                    <div class="text-center">
+                        <span class="text-rose-400 text-sm">您的 BMI 指數為</span>
+                        <div id="bmi-value" class="text-5xl font-extrabold text-rose-500 my-2">--</div>
+                        <div id="bmi-status" class="inline-block px-4 py-1 rounded-full text-white text-sm font-semibold bg-rose-400 mb-4">--</div>
+                    </div>
+                    <div class="relative h-4 bg-rose-50 rounded-full overflow-hidden mb-6">
+                        <div id="progress-bar" class="bmi-indicator absolute top-0 left-0 h-full w-0 bg-rose-400"></div>
+                    </div>
+                    <div class="bg-rose-50/50 rounded-2xl p-4 border border-rose-100">
+                        <p id="health-advice" class="text-rose-600/80 text-xs leading-relaxed"></p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="lg:col-span-7 space-y-6">
+                <div class="bg-white rounded-3xl p-6 card border border-rose-50">
+                    <h2 class="text-lg font-bold text-rose-800 mb-4">趨勢圖表</h2>
+                    <canvas id="bmiChart"></canvas>
+                </div>
+                <div class="bg-white rounded-3xl p-8 card flex flex-col h-[400px] border border-rose-50">
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 class="text-xl font-bold text-rose-800">歷史紀錄</h2>
+                        <button onclick="clearHistory()" class="text-xs text-rose-300 hover:text-rose-500">清空紀錄</button>
+                    </div>
+                    <div id="history-list" class="flex-1 overflow-y-auto no-scrollbar space-y-4"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 新增使用者彈窗 -->
+    <div id="user-modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center z-[110] px-4">
+        <div class="bg-white rounded-3xl p-8 max-w-sm w-full card">
+            <h3 class="text-xl font-bold text-rose-800 mb-6 text-center">新增成員</h3>
+            <div class="space-y-4 mb-6">
+                <input type="text" id="new-profile-name" placeholder="姓名 (如：媽媽)" class="w-full px-4 py-3 rounded-xl border border-rose-100 outline-none">
+                <div class="flex gap-4">
+                    <label class="flex-1 cursor-pointer"><input type="radio" name="gender" value="male" class="hidden peer" checked><div class="py-3 text-center rounded-xl border border-rose-100 peer-checked:bg-rose-500 peer-checked:text-white transition">男生</div></label>
+                    <label class="flex-1 cursor-pointer"><input type="radio" name="gender" value="female" class="hidden peer"><div class="py-3 text-center rounded-xl border border-rose-100 peer-checked:bg-rose-500 peer-checked:text-white transition">女生</div></label>
+                </div>
+            </div>
+            <div class="flex gap-4">
+                <button onclick="hideAddUserModal()" class="flex-1 py-3 text-rose-400 font-bold border border-rose-100 rounded-xl">取消</button>
+                <button onclick="addNewProfile()" class="flex-1 py-3 btn-gradient text-white font-bold rounded-xl">確定新增</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+        import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, query, onSnapshot, addDoc, deleteDoc, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+        // Firebase 配置
+        const firebaseConfig = {
+            apiKey: "AIzaSyBy7dkKEjTjaiOZZUsjommqhvz-yvyPHWg",
+            authDomain: "bmisys-36a26.firebaseapp.com",
+            projectId: "bmisys-36a26",
+            storageBucket: "bmisys-36a26.firebasestorage.app",
+            messagingSenderId: "471732189366",
+            appId: "1:471732189366:web:d805d6d007758fdfe34e17"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const provider = new GoogleAuthProvider();
+        const appId = "bmisys-v1"; // 用於路徑標識
+
+        // 全域狀態
+        let currentUser = null;
+        let profiles = [];
+        let activeProfileId = null;
+        let bmiHistory = [];
+        let chartInstance = null;
+
+        // --- 初始化 Auth ---
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                currentUser = user;
+                showApp();
+                document.getElementById('user-display-name').innerText = user.displayName;
+                document.getElementById('user-photo').src = user.photoURL;
+                await initUserData();
+            } else {
+                showLogin();
+            }
+        });
+
+        // --- 登入/登出 ---
+        document.getElementById('google-login-btn').onclick = () => {
+            signInWithPopup(auth, provider).catch(err => alert("登入失敗: " + err.message));
+        };
+
+        window.handleLogout = () => {
+            if(confirm("確定要登出嗎？")) signOut(auth);
+        };
+
+        // --- 資料操作 (Firestore) ---
+        async function initUserData() {
+            toggleLoader(true);
+            const userRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'settings', 'config');
+            const snap = await getDoc(userRef);
+            
+            if (!snap.exists()) {
+                // 初次登入，建立預設成員
+                const defaultProfile = { name: currentUser.displayName.split(' ')[0], gender: 'male', id: 'p1' };
+                profiles = [defaultProfile];
+                activeProfileId = 'p1';
+                await setDoc(userRef, { profiles, activeProfileId });
+            } else {
+                const data = snap.data();
+                profiles = data.profiles;
+                activeProfileId = data.activeProfileId;
+            }
+            
+            renderUserTabs();
+            updateCurrentDisplay();
+            listenToHistory();
+            toggleLoader(false);
+        }
+
+        function listenToHistory() {
+            if (!activeProfileId) return;
+            // 規則 1: 使用路徑 /artifacts/{appId}/users/{userId}/{collectionName}
+            const q = collection(db, 'artifacts', appId, 'users', currentUser.uid, `history_${activeProfileId}`);
+            
+            onSnapshot(q, (snapshot) => {
+                bmiHistory = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                // 規則 2: 在記憶體中排序 (Firestore 簡單查詢)
+                bmiHistory.sort((a, b) => b.timestamp - a.timestamp);
+                renderHistory();
+                updateChart();
+            }, (err) => console.error("Firestore Error:", err));
+        }
+
+        window.calculateBMI = async () => {
+            const h = parseFloat(document.getElementById('height').value);
+            const w = parseFloat(document.getElementById('weight').value);
+            if (!h || !w) return alert("請輸入正確數值");
+
+            const bmi = parseFloat((w / ((h/100)**2)).toFixed(1));
+            const profile = profiles.find(p => p.id === activeProfileId);
+            
+            let status = "正常", color = "bg-rose-400";
+            if(bmi < 18.5) { status="過輕"; color="bg-amber-300"; }
+            else if(bmi >= 24 && bmi < 27) { status="過重"; color="bg-rose-500"; }
+            else if(bmi >= 27) { status="肥胖"; color="bg-rose-700"; }
+
+            displayResult(bmi, status, color, profile.gender);
+
+            // 存入 Firestore
+            await addDoc(collection(db, 'artifacts', appId, 'users', currentUser.uid, `history_${activeProfileId}`), {
+                bmi, height: h, weight: w, status, color, 
+                date: new Date().toLocaleDateString(),
+                timestamp: Date.now()
+            });
+        };
+
+        window.addNewProfile = async () => {
+            const name = document.getElementById('new-profile-name').value.trim();
+            const gender = document.querySelector('input[name="gender"]:checked').value;
+            if(!name) return;
+
+            const newProfile = { id: 'p' + Date.now(), name, gender };
+            profiles.push(newProfile);
+            activeProfileId = newProfile.id;
+            
+            const userRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'settings', 'config');
+            await setDoc(userRef, { profiles, activeProfileId });
+            
+            hideAddUserModal();
+            renderUserTabs();
+            updateCurrentDisplay();
+            listenToHistory();
+        };
+
+        window.switchProfile = async (id) => {
+            activeProfileId = id;
+            const userRef = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'settings', 'config');
+            await setDoc(userRef, { profiles, activeProfileId }, { merge: true });
+            
+            document.getElementById('result-container').classList.add('hidden');
+            renderUserTabs();
+            updateCurrentDisplay();
+            listenToHistory();
+        };
+
+        window.deleteRecord = async (id) => {
+            await deleteDoc(doc(db, 'artifacts', appId, 'users', currentUser.uid, `history_${activeProfileId}`, id));
+        };
+
+        window.clearHistory = async () => {
+            if(!confirm("確定清空嗎？")) return;
+            const q = collection(db, 'artifacts', appId, 'users', currentUser.uid, `history_${activeProfileId}`);
+            const snapshot = await getDocs(q);
+            const batch = writeBatch(db);
+            snapshot.docs.forEach(d => batch.delete(d.ref));
+            await batch.commit();
+        };
+
+        // --- UI Helper ---
+        function showApp() { 
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('main-app').classList.remove('hidden');
+        }
+        function showLogin() { 
+            document.getElementById('login-screen').classList.remove('hidden');
+            document.getElementById('main-app').classList.add('hidden');
+        }
+        function toggleLoader(show) {
+            document.getElementById('loader').classList.toggle('hidden', !show);
+            document.getElementById('loader').classList.toggle('flex', show);
+        }
+        window.showAddUserModal = () => document.getElementById('user-modal').classList.replace('hidden', 'flex');
+        window.hideAddUserModal = () => document.getElementById('user-modal').classList.replace('flex', 'hidden');
+
+        function renderUserTabs() {
+            const container = document.getElementById('user-tabs');
+            container.innerHTML = profiles.map(p => `
+                <button onclick="switchProfile('${p.id}')" class="px-4 py-1.5 rounded-full text-sm font-medium transition whitespace-nowrap ${p.id === activeProfileId ? 'bg-rose-500 text-white shadow-md' : 'bg-white text-rose-400 border border-rose-100'}">
+                    ${p.gender === 'male' ? '♂' : '♀'} ${p.name}
+                </button>
+            `).join('');
+        }
+
+        function updateCurrentDisplay() {
+            const p = profiles.find(p => p.id === activeProfileId);
+            document.getElementById('current-profile-display').innerHTML = `當前：${p.name} <span class="text-[10px] bg-rose-100 px-1 rounded">${p.gender==='male'?'男':'女'}</span>`;
+        }
+
+        function displayResult(bmi, status, color, gender) {
+            const res = document.getElementById('result-container');
+            res.classList.remove('hidden');
+            document.getElementById('bmi-value').innerText = bmi;
+            const statusEl = document.getElementById('bmi-status');
+            statusEl.innerText = status;
+            statusEl.className = `inline-block px-4 py-1 rounded-full text-white text-sm font-semibold ${color} mb-4`;
+            
+            let advice = gender === 'male' ? "注意肌肉量維持" : "注意體脂肪控制";
+            document.getElementById('health-advice').innerText = `【建議】${advice}，保持規律運動。`;
+            
+            const progress = document.getElementById('progress-bar');
+            let w = Math.min(((bmi / 40) * 100), 100);
+            progress.style.width = w + '%';
+            progress.className = `bmi-indicator absolute top-0 left-0 h-full ${color}`;
+        }
+
+        function renderHistory() {
+            const list = document.getElementById('history-list');
+            if(bmiHistory.length === 0) { list.innerHTML = '<div class="text-center text-rose-200 mt-10">尚無紀錄</div>'; return; }
+            list.innerHTML = bmiHistory.map(r => `
+                <div class="bg-rose-50/30 rounded-2xl p-4 border border-rose-100 flex justify-between items-center group">
+                    <div>
+                        <div class="text-[10px] text-rose-300">${r.date}</div>
+                        <div class="flex items-baseline gap-3">
+                            <span class="text-lg font-bold text-rose-700">${r.bmi}</span>
+                            <span class="text-xs text-rose-400/70">${r.height}cm / ${r.weight}kg</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <span class="${r.color} text-white text-[10px] px-2 py-0.5 rounded-full font-bold">${r.status}</span>
+                        <button onclick="deleteRecord('${r.id}')" class="text-rose-200 hover:text-red-400 p-1">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function updateChart() {
+            const ctx = document.getElementById('bmiChart').getContext('2d');
+            const data = [...bmiHistory].slice(0, 7).reverse();
+            const config = {
+                type: 'line',
+                data: {
+                    labels: data.map(r => r.date),
+                    datasets: [{ label: 'BMI', data: data.map(r => r.bmi), borderColor: '#fb7185', tension: 0.4, fill: true, backgroundColor: 'rgba(251, 113, 133, 0.05)' }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+            };
+            if(chartInstance) chartInstance.destroy();
+            chartInstance = new Chart(ctx, config);
+        }
+    </script>
+</body>
+</html>
